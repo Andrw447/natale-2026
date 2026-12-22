@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jingle Bells – L’albero che suona</title>
+<link href="https://fonts.googleapis.com/css2?family=Mountains+of+Christmas:wght@700&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(#081631,#17406b);color:#f2f7ff;font-family:Nunito,sans-serif;text-align:center;min-height:100vh}
+h1,h2{font-family:'Mountains of Christmas',cursive;margin:0}
+h1{font-size:clamp(3rem,11vw,6rem);padding-top:20px;color:#ffcc4d}
+p{margin:6px 16px}
+canvas{display:block;margin:auto;width:min(100%,640px);aspect-ratio:4/5;cursor:pointer}
+#neve{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+button,input,.file{font:700 1rem Nunito,sans-serif;border-radius:30px;border:2px solid #ffcc4d;padding:11px 18px;margin:5px}
+button,.file{background:#c92f36;color:#fff;cursor:pointer;display:inline-block}
+input{background:#f2f7ff;color:#081631;width:min(90%,300px)}
+:focus-visible,.file:focus-within{outline:3px solid #fff;outline-offset:2px}
+.file input{position:absolute;opacity:0;width:1px}
+section{padding:24px 12px 50px}
+#biglietto{background:#f2f7ff;color:#14325a;max-width:520px;margin:20px auto;padding:24px;border:8px double #c92f36}
+#biglietto h2{font-size:2.3rem;color:#c92f36}
+</style>
+</head>
+<body>
+<canvas id="neve"></canvas>
+<h1>Jingle Bells</h1>
+<p>di James Lord Pierpont (1857)</p>
+<button id="play">▶ Suona</button>
+<label class="file">Usa un tuo brano<input type="file" id="file" accept="audio/*"></label>
+<p id="stato">Premi Suona, poi tocca il cielo per accendere scintille.</p>
+<canvas id="albero" width="640" height="800" aria-label="Albero di Natale che si illumina a ritmo di musica"></canvas>
+<section>
+  <h2>Scrivi i tuoi auguri</h2>
+  <input id="nome" placeholder="Per chi sono?" maxlength="30">
+  <input id="da" placeholder="Il tuo nome" maxlength="30">
+  <button id="crea">Crea il biglietto</button>
+  <div id="biglietto" hidden aria-live="polite"><h2></h2><p></p><p></p></div>
+</section>
+<script>
+const $=id=>document.getElementById(id);
+const tela=$('albero'),g=tela.getContext('2d'),cielo=$('neve'),n=cielo.getContext('2d');
+let ac,analisi,dati,uscita,suona=false,media=null,timer,prossimo=0,indice=0,tempo=0;
+
+// Melodia del ritornello (pubblico dominio): [nota MIDI, durata in battiti]
+const M=[[76,1],[76,1],[76,2],[76,1],[76,1],[76,2],[76,1],[79,1],[72,1.5],[74,.5],[76,4],
+[77,1],[77,1],[77,1.5],[77,.5],[77,1],[76,1],[76,1],[76,.5],[76,.5]];
+const melodia=[...M,[76,1],[74,1],[74,1],[76,1],[74,2],[79,2],...M,[79,1],[79,1],[77,1],[74,1],[72,4]];
+const bassi=[48,48,48,48,53,48,50,55,48,48,48,48,53,48,55,48];
+const BATTITO=.32;
+
+function avvia(){
+  if(ac)return;
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  analisi=ac.createAnalyser();analisi.fftSize=256;analisi.smoothingTimeConstant=.7;
+  dati=new Uint8Array(analisi.frequencyBinCount);
+  uscita=ac.createGain();uscita.connect(analisi);analisi.connect(ac.destination);
+}
+function nota(midi,t,durata,vol,tipo){
+  const o=ac.createOscillator(),v=ac.createGain();
+  o.type=tipo;o.frequency.value=440*2**((midi-69)/12);
+  v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(.001,t+durata);
+  o.connect(v);v.connect(uscita);o.start(t);o.stop(t+durata);
+}
+function programma(){
+  while(prossimo<ac.currentTime+.3){
+    const [m,d]=melodia[indice];
+    nota(m,prossimo,d*BATTITO+.25,.22,'triangle');
+    nota(m+12,prossimo,.3,.06,'sine'); // campanellino
+    if(tempo%1===0){
+      const b=bassi[Math.floor(tempo/4)%16];
+      nota(tempo%2?b+7:b,prossimo,.28,.2,'sine');
+    }
+    // se la nota dura più di un battito, il basso continua
+    for(let k=1;k<d;k++){const x=tempo+k,b=bassi[Math.floor(x/4)%16];
+      nota(x%2?b+7:b,prossimo+k*BATTITO,.28,.2,'sine');}
+    prossimo+=d*BATTITO;tempo+=d;
+    indice=(indice+1)%melodia.length;
+    if(!indice)tempo=0;
+  }
+}
+$('play').onclick=async()=>{
+  avvia();await ac.resume();
+  suona=!suona;
+  $('play').textContent=suona?'❚❚ Pausa':'▶ Suona';
+  if(media){suona?media.play():media.pause();return}
+  if(suona){prossimo=Math.max(prossimo,ac.currentTime+.05);programma();timer=setInterval(programma,80)}
+  else{clearInterval(timer);await ac.suspend()}
+};
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  avvia();clearInterval(timer);if(media)media.pause();
+  media=new Audio(URL.createObjectURL(f));media.loop=true;
+  ac.createMediaElementSource(media).connect(uscita);
+  suona=false;$('play').textContent='▶ Suona';
+  $('stato').textContent='Ora in riproduzione: '+f.name+'. Premi Suona.';
+};
+
+// Luci dell'albero, disposte a spirale
+const colori=['#ff5a5f','#ffcc4d','#4fe0a0','#6ec3ff'];
+const luci=Array.from({length:170},(_,i)=>{
+  const h=Math.sqrt((i+1)/170),a=i*2.4;
+  return {x:320+Math.sin(a)*h*250,y:130+h*520+Math.cos(a)*h*22,c:colori[i%4],banda:Math.floor(h*30)};
+});
+let scintille=[];
+tela.onpointerdown=e=>{
+  const r=tela.getBoundingClientRect(),x=(e.clientX-r.left)*640/r.width,y=(e.clientY-r.top)*800/r.height;
+  for(let i=0;i<24;i++){const a=i/24*6.28;scintille.push({x,y,dx:Math.cos(a)*4,dy:Math.sin(a)*4,v:1,c:colori[i%4]})}
+  if(ac&&suona)nota(84+Math.floor(Math.random()*8),ac.currentTime,.6,.12,'sine');
+};
+function cerchio(c,x,y,r,col){c.fillStyle=col;c.beginPath();c.arc(x,y,r,0,7);c.fill()}
+function stella(x,y,r){
+  g.fillStyle='#ffcc4d';g.beginPath();
+  for(let i=0;i<10;i++){const a=i*Math.PI/5-Math.PI/2,q=i%2?r*.45:r;g.lineTo(x+Math.cos(a)*q,y+Math.sin(a)*q)}
+  g.fill();
+}
+const calmo=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fiocchi=Array.from({length:calmo?30:130},()=>({x:Math.random(),y:Math.random(),r:1+Math.random()*2.5}));
+
+function disegna(){
+  if(analisi&&suona)analisi.getByteFrequencyData(dati);else if(dati)dati.fill(0);
+  const energia=dati?dati.slice(0,48).reduce((a,b)=>a+b,0)/48/255:0;
+
+  cielo.width=innerWidth;cielo.height=innerHeight;
+  for(const f of fiocchi){
+    f.y=(f.y+f.r*.0005*(1+energia*4))%1;
+    cerchio(n,f.x*cielo.width+Math.sin(f.y*20)*8,f.y*cielo.height,f.r,'#ffffffaa');
+  }
+  g.clearRect(0,0,640,800);
+  g.fillStyle='#0f5c46';
+  for(const [y,w,h] of [[100,130,200],[220,200,230],[350,275,310]]){
+    g.beginPath();g.moveTo(320,y);g.lineTo(320+w,y+h);g.lineTo(320-w,y+h);g.fill();
+  }
+  g.fillStyle='#6b3f27';g.fillRect(290,660,60,60);
+  g.fillStyle='#f2f7ff';g.beginPath();g.ellipse(320,740,310,40,0,0,7);g.fill();
+  for(const l of luci){
+    const v=dati?dati[l.banda]/255:0;
+    g.shadowColor=l.c;g.shadowBlur=v*30;
+    g.globalAlpha=.35+Math.min(.65,v);
+    cerchio(g,l.x,l.y,4+v*7,l.c);
+  }
+  g.globalAlpha=1;g.shadowColor='#ffcc4d';g.shadowBlur=20+energia*60;
+  stella(320,92,36+energia*30);g.shadowBlur=0;
+  // equalizzatore di pacchetti regalo
+  for(let i=0;i<12;i++){
+    const h=24+(dati?dati[2+i*3]/255:0)*90,x=50+i*46;
+    g.fillStyle=colori[i%4];g.fillRect(x,780-h,34,h);
+    g.fillStyle='#fff';g.fillRect(x+14,780-h,6,h);
+  }
+  scintille=scintille.filter(s=>s.v>0);
+  for(const s of scintille){s.x+=s.dx;s.y+=s.dy;s.v-=.025;g.globalAlpha=Math.max(0,s.v);cerchio(g,s.x,s.y,4,s.c)}
+  g.globalAlpha=1;
+  requestAnimationFrame(disegna);
+}
+disegna();
+
+$('crea').onclick=()=>{
+  const b=$('biglietto'),[t,m,f]=b.children;
+  t.textContent='Buon Natale, '+($('nome').value.trim()||'a tutti voi')+'!';
+  m.textContent='Che le tue feste siano piene di musica, luci e persone che ti fanno stare bene.';
+  f.textContent=$('da').value.trim()?'Con affetto, '+$('da').value.trim():'';
+  b.hidden=false;
+};
+</script>
+</body>
+</html>
